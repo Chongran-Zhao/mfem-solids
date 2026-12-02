@@ -93,7 +93,15 @@ output:
   # vtu_writer writes every vtu_interval-th saved step, and the last, and
   # cuts each element into vtu_refine^3 cells; the files grow as
   # (vtu_refine + 1)^3.
-  vtu_interval: 1
+  vtu_interval: 10
   vtu_refine: 1
   gf: results_TaylorHood_dynamic_gf
-  gf_interval: 10
+  # post_metrics: the folder of the metrics of Giudice et al. (2019), the
+  # number of vertices of the even subset of the peak displacement, as the
+  # 204 nodes of the paper, and the interval of the sampled steps of the
+  # peak strain, as the d3plot of SIMon every 1 ms.
+  metrics: results_TaylorHood_dynamic_metrics
+  metrics_nodes: 204
+  metrics_sample_interval: 1.0e-3
+  # Every step, for the peaks of post_metrics; vtu_interval thins the VTU.
+  gf_interval: 1

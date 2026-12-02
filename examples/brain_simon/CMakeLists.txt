@@ -7,11 +7,14 @@
 #                                              the skull moved by the load curves
 #                                              of loading.motion_file
 #    vtu_writer                  config.yaml   the saved fields to VTU, for ParaView
+#    post_metrics                config.yaml   MPS95, CSDM-25 and the peak displacement
+#                                              relative to the skull, of Giudice et al.
 #
 # Build and run in this folder:
 #    cmake -B build && cmake --build build
-#    cd build && ./read_kfile config.yaml && mpirun -np 8 ./driver_TaylorHood_dynamic
-#    mpirun -np 8 ./vtu_writer
+#    cd build && ./read_kfile config.yaml && mpirun -np 8 ./driver_TaylorHood_dynamic config.yaml
+#    mpirun -np 8 ./vtu_writer config.yaml
+#    mpirun -np 8 ./post_metrics config.yaml
 # ============================================================================
 cmake_minimum_required(VERSION 3.20)
 project(brain_simon LANGUAGES CXX)
@@ -42,3 +45,7 @@ target_link_libraries(driver_TaylorHood_dynamic PRIVATE mfem_solids)
 add_executable(vtu_writer vtu_writer.cpp ${case_headers})
 target_include_directories(vtu_writer PRIVATE include)
 target_link_libraries(vtu_writer PRIVATE mfem_solids)
+
+add_executable(post_metrics post_metrics.cpp ${case_headers})
+target_include_directories(post_metrics PRIVATE include)
+target_link_libraries(post_metrics PRIVATE mfem_solids)

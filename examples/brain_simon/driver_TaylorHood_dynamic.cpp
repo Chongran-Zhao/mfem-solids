@@ -49,11 +49,10 @@ int main(int argc, char *argv[])
    mfem::out << "\nJob started on " << SystemTools::get_time() << ' '
              << SystemTools::get_date() << '\n';
 
-   // 1. Read the input, the file given as first argument, else
-   //    config_TaylorHood_dynamic.yaml.
+   // 1. Read the input, the file given as first argument, else config.yaml.
    const std::filesystem::path yaml_file =
       (argc > 1) ? std::filesystem::path(argv[1])
-                 : std::filesystem::path("config_TaylorHood_dynamic.yaml");
+                 : std::filesystem::path("config.yaml");
    const YAML::Node config = YAML::LoadFile(yaml_file.string());
 
    // The motion of the skull, from the load curves, which must last from
