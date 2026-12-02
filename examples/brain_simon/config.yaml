@@ -54,6 +54,9 @@ time_method:
 time:
   dt: 1.0e-4
   final_time: 0.06
+  # 0 starts at t = 0; n > 0 restarts from the saved step n of output.gf,
+  # whose files are kept, and gives test_preconditioner its state.
+  restart_step: 0
 
 # Displacement boundary conditions: the skull, and the foramen magnum as a
 # rigid closure of it, follow the motion of LoadData::disp_loading. The faces
@@ -82,6 +85,15 @@ solver:
   # Solver of the tangents: gmres, FGMRES with the preconditioner of
   # include/NonlinearSolver_TaylorHood_Dynamic.hpp, or mumps, a direct solver.
   linear_solver: gmres
+  # The block A of that preconditioner: amg, uu_amg_cycles V-cycles of
+  # BoomerAMG, chebyshev, a Chebyshev smoother of order uu_chebyshev_order
+  # (at most 5) on its diagonal, or cg, uu_cg_iterations iterations of CG
+  # preconditioned by its diagonal; schur_scale multiplies its S^-1.
+  uu_preconditioner: amg
+  uu_amg_cycles: 1
+  uu_chebyshev_order: 4
+  uu_cg_iterations: 10
+  schur_scale: 1.0
   newton_rel_tol: 1.0e-5
   newton_abs_tol: 1.0e-8
   newton_max_iter: 20

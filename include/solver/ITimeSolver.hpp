@@ -9,7 +9,8 @@
 // driver; the saving of the fields of a step onto that mesh, of step 0, of
 // every save_interval-th step and of the last; the line printed when a step
 // converges; and, for the dynamics, <results>/time.csv, which lists the
-// saved steps.
+// saved steps. A run restarted from a saved step keeps the results folder
+// and its mesh.mesh, on which it goes on saving.
 //
 // Author: Chongran Zhao
 // Date: Oct. 14, 2026
@@ -23,7 +24,10 @@
 #include <initializer_list>
 #include <iomanip>
 #include <ios>
+#include <sstream>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <mfem.hpp>
 
@@ -54,6 +58,18 @@ protected:
          serial_mesh.Print(mesh_file);
       }
       MPI_Barrier(mesh.GetComm());
+   }
+
+   // For a run restarted from a saved step: results_dir and its mesh.mesh
+   // are kept; input_serial_mesh is that mesh on rank 0, empty elsewhere,
+   // whose element order the ParMesh of the run must keep, rank by rank.
+   ITimeSolver(const std::filesystem::path &input_results_dir, mfem::Mesh &&input_serial_mesh,
+               int input_save_interval)
+      : results_dir(input_results_dir),
+        serial_mesh(std::move(input_serial_mesh)),
+        save_interval(input_save_interval)
+   {
+      MFEM_VERIFY(save_interval >= 1, "output.gf_interval must be at least 1.");
    }
 
    // Gathers the fields of a step onto serial_mesh and saves them on rank 0
@@ -96,6 +112,40 @@ protected:
          time_file.open(results_dir / "time.csv");
          time_file << "step,time,dt,iterations\n" << std::scientific << std::setprecision(16)
                    << 0 << ',' << 0.0 << ',' << 0.0 << ',' << 0 << '\n';
+      }
+      return time_file;
+   }
+
+   // <results>/time.csv on rank 0 for a run restarted from last_step: its
+   // header and rows up to last_step are kept, the later ones dropped, and
+   // the next rows appended; not open elsewhere.
+   std::ofstream reopen_time_file(int last_step) const
+   {
+      std::ofstream time_file;
+      if (mfem::Mpi::Root())
+      {
+         std::vector<std::string> kept;
+         std::ifstream old_file(results_dir / "time.csv");
+         MFEM_VERIFY(old_file, "No " << (results_dir / "time.csv") << " to restart from.");
+         std::string line;
+         while (std::getline(old_file, line))
+         {
+            if (kept.empty())
+            {
+               kept.push_back(line);
+               continue;
+            }
+            std::istringstream row(line);
+            int step = -1;
+            row >> step;
+            if (row && step <= last_step)
+               kept.push_back(line);
+         }
+         old_file.close();
+         time_file.open(results_dir / "time.csv");
+         for (const std::string &row : kept)
+            time_file << row << '\n';
+         time_file << std::scientific << std::setprecision(16) << std::flush;
       }
       return time_file;
    }

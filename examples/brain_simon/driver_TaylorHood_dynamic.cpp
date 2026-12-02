@@ -4,7 +4,8 @@
 // The driver_TaylorHood_dynamic of sphere_rotation for the brain of SIMon,
 // driven by the rigid motion of its skull: the same steps, with the loading,
 // the materials of the parts and the nonlinear solver of its include/, which
-// solves the linear systems by GMRES.
+// solves the linear systems by FGMRES. With time.restart_step > 0 it starts
+// from that saved step of output.gf, as Restart.hpp explains.
 //
 // Author: Chongran Zhao
 // Date: Nov. 25, 2026
@@ -30,6 +31,7 @@
 #include "MaterialModelData.hpp"
 #include "NeumannBoundary.hpp"
 #include "NonlinearSolver_TaylorHood_Dynamic.hpp"
+#include "Restart.hpp"
 #include "SystemTools.hpp"
 #include "TimeMethod_GenAlpha_2nd_Order.hpp"
 #include "TimeSolver.hpp"
@@ -73,13 +75,22 @@ int main(int argc, char *argv[])
                << LoadData::get_end_time() << "] s, does not cover [0, time.final_time].");
 
    // 2. Read the mesh file on every rank and split it among the ranks; the
-   //    serial mesh is only needed for the split.
+   //    serial mesh is only needed for the split. Restarted, the mesh is
+   //    mesh.mesh of the results folder, split in contiguous blocks.
+   const std::filesystem::path results_dir = config["output"]["gf"].as<std::string>();
+   const int restart_step = config["time"]["restart_step"] ? config["time"]["restart_step"].as<int>() : 0;
    const std::string mesh_file = config["mesh"]["output"].as<std::string>();
    mfem::Mesh serial_mesh(mesh_file);
    SystemTools::print_mesh(mesh_file, serial_mesh);
    check_region_names(serial_mesh);
-   mfem::ParMesh mesh(MPI_COMM_WORLD, serial_mesh);
-   serial_mesh.Clear();
+   std::vector<int> partitioning;
+   if (restart_step > 0)
+   {
+      serial_mesh = read_restart_mesh(results_dir, serial_mesh);
+      partitioning = contiguous_partitioning(serial_mesh.GetNE(), mfem::Mpi::WorldSize());
+      mfem::out << "Restart from step " << restart_step << " of " << results_dir << "\n";
+   }
+   mfem::ParMesh mesh(MPI_COMM_WORLD, serial_mesh, partitioning.empty() ? nullptr : partitioning.data());
 
    // 3. Set up the finite element spaces, Taylor-Hood: the pressure one
    //    order below the displacement, whose space is also that of the
@@ -107,6 +118,18 @@ int main(int argc, char *argv[])
    velo.ProjectCoefficient(initial_velo_value);
    acce = 0.0;
    pres = 0.0;
+
+   // Restarted, the state of restart_step instead; the serial mesh stays
+   // on rank 0 only, for the time solver.
+   if (restart_step > 0)
+   {
+      read_restart_field(results_dir, "disp", restart_step, serial_mesh, partitioning, disp);
+      read_restart_field(results_dir, "velo", restart_step, serial_mesh, partitioning, velo);
+      read_restart_field(results_dir, "acce", restart_step, serial_mesh, partitioning, acce);
+      read_restart_field(results_dir, "pres", restart_step, serial_mesh, partitioning, pres);
+   }
+   if (restart_step == 0 || !mfem::Mpi::Root())
+      serial_mesh.Clear();
 
    // 5. Set up the boundary conditions, on the displacement only; a
    //    prescribed displacement and a traction may act together.
@@ -140,10 +163,12 @@ int main(int argc, char *argv[])
       std::make_unique<TimeMethod_GenAlpha_2nd_Order>(config["time_method"]["rho_inf"].as<double>());
    auto nonlinear_solver = std::make_unique<NonlinearSolver_TaylorHood_Dynamic>(
       space_u, space_p, std::move(global_assembly), std::move(time_method), config["solver"]);
-   const std::filesystem::path results_dir = config["output"]["gf"].as<std::string>();
-   auto time_solver = std::make_unique<TimeSolver>(
-      std::move(nonlinear_solver), TimeSteps(config["time"]), results_dir, mesh,
-      config["output"]["gf_interval"].as<int>());
+   const int gf_interval = config["output"]["gf_interval"].as<int>();
+   auto time_solver = (restart_step > 0)
+      ? std::make_unique<TimeSolver>(std::move(nonlinear_solver), TimeSteps(config["time"]),
+                                     results_dir, std::move(serial_mesh), gf_interval, restart_step)
+      : std::make_unique<TimeSolver>(std::move(nonlinear_solver), TimeSteps(config["time"]),
+                                     results_dir, mesh, gf_interval);
 
    // 9. Solve the time steps.
    time_solver->run(disp, velo, acce, pres);

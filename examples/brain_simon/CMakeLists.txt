@@ -3,18 +3,22 @@
 # Giudice et al. (2019), Ann. Biomed. Eng. 47:1855-1872, incompressible
 # Neo-Hookean in place of its viscoelastic materials:
 #    read_kfile                  config.yaml   Simon.k (LS-Dyna) to simon.mesh (MFEM)
-#    driver_TaylorHood_dynamic   config.yaml   Taylor-Hood, generalized-alpha, GMRES,
+#    driver_TaylorHood_dynamic   config.yaml   Taylor-Hood, generalized-alpha, FGMRES,
 #                                              the skull moved by the load curves
 #                                              of loading.motion_file
 #    vtu_writer                  config.yaml   the saved fields to VTU, for ParaView
 #    post_metrics                config.yaml   MPS95, CSDM-25 and the peak displacement
 #                                              relative to the skull, of Giudice et al.
+#    test_preconditioner         config.yaml   FGMRES on the first tangents after the
+#                                              saved step time.restart_step, for
+#                                              several preconditioners
 #
 # Build and run in this folder:
 #    cmake -B build && cmake --build build
 #    cd build && ./read_kfile config.yaml && mpirun -np 8 ./driver_TaylorHood_dynamic config.yaml
 #    mpirun -np 8 ./vtu_writer config.yaml
 #    mpirun -np 8 ./post_metrics config.yaml
+#    mpirun -np 8 ./test_preconditioner config.yaml [num_solves] [max_iter]
 # ============================================================================
 cmake_minimum_required(VERSION 3.20)
 project(brain_simon LANGUAGES CXX)
@@ -28,6 +32,7 @@ set(case_headers
   include/MaterialModelData.hpp
   include/NonlinearSolver.hpp
   include/NonlinearSolver_TaylorHood_Dynamic.hpp
+  include/Restart.hpp
   include/TimeSolver.hpp)
 check_header_list(${CMAKE_CURRENT_SOURCE_DIR}/include ${case_headers})
 
@@ -45,6 +50,10 @@ target_link_libraries(driver_TaylorHood_dynamic PRIVATE mfem_solids)
 add_executable(vtu_writer vtu_writer.cpp ${case_headers})
 target_include_directories(vtu_writer PRIVATE include)
 target_link_libraries(vtu_writer PRIVATE mfem_solids)
+
+add_executable(test_preconditioner test_preconditioner.cpp ${case_headers})
+target_include_directories(test_preconditioner PRIVATE include)
+target_link_libraries(test_preconditioner PRIVATE mfem_solids)
 
 add_executable(post_metrics post_metrics.cpp ${case_headers})
 target_include_directories(post_metrics PRIVATE include)

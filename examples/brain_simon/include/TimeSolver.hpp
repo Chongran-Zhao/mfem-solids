@@ -11,7 +11,10 @@
 // time of each saved step in <results>/time.csv. Rank 0 gathers the fields from
 // all ranks onto the serial mesh of ParMesh::GetSerialMesh, saved as
 // <results>/mesh.mesh; its element order is that of the ranks, not that of
-// the mesh file read by the driver. It owns the nonlinear solver.
+// the mesh file read by the driver. A run restarted from a saved step,
+// restart_step > 0, starts from its state and keeps the results folder: the
+// fields go on being saved on its mesh.mesh, and time.csv loses the rows
+// after restart_step. It owns the nonlinear solver.
 //
 // Author: Chongran Zhao
 // Date: Nov. 25, 2026
@@ -49,21 +52,45 @@ public:
    {
    }
 
+   // For a run restarted from the saved step input_restart_step of
+   // input_results_dir: restart_mesh is its mesh.mesh on rank 0, empty
+   // elsewhere.
+   TimeSolver(std::unique_ptr<NonlinearSolver> input_nonlinear_solver,
+              const TimeSteps &input_time_steps,
+              const std::filesystem::path &input_results_dir,
+              mfem::Mesh &&restart_mesh, int input_save_interval, int input_restart_step)
+      : ITimeSolver(input_results_dir, std::move(restart_mesh), input_save_interval),
+        nonlinear_solver(std::move(input_nonlinear_solver)),
+        time_steps(input_time_steps),
+        restart_step(input_restart_step)
+   {
+      MFEM_VERIFY(restart_step > 0 && restart_step < time_steps.get_num_steps(),
+                  "time.restart_step must be in [1, " << time_steps.get_num_steps() - 1 << "].");
+   }
+
    // Completes disp, velo and acce, the initial state at t = 0 with pres,
    // solves the time steps, and saves the state of step 0, of every
-   // save_interval-th step and of the last.
+   // save_interval-th step and of the last. Restarted, disp, velo, acce
+   // and pres are the state of restart_step, and the steps after it are
+   // solved.
    void run(mfem::ParGridFunction &disp, mfem::ParGridFunction &velo,
             mfem::ParGridFunction &acce, mfem::ParGridFunction &pres)
    {
-      nonlinear_solver->initialize(0.0, disp, velo, acce, pres);
-      save_fields(0, {{"disp", &disp}, {"velo", &velo}, {"acce", &acce}, {"pres", &pres}});
-      std::ofstream time_file = open_time_file();
+      std::ofstream time_file;
+      if (restart_step == 0)
+      {
+         nonlinear_solver->initialize(0.0, disp, velo, acce, pres);
+         save_fields(0, {{"disp", &disp}, {"velo", &velo}, {"acce", &acce}, {"pres", &pres}});
+         time_file = open_time_file();
+      }
+      else
+         time_file = reopen_time_file(restart_step);
 
       const int num_steps = time_steps.get_num_steps();
 
       mfem::StopWatch step_timer;
-      double time_n = 0.0;
-      for (int step = 1; step <= num_steps; step++)
+      double time_n = time_steps.get_time(restart_step);
+      for (int step = restart_step + 1; step <= num_steps; step++)
       {
          // Wall-clock time of the step, up to the convergence.
          step_timer.Restart();
@@ -91,6 +118,7 @@ public:
 private:
    const std::unique_ptr<NonlinearSolver> nonlinear_solver;   // one time step
    const TimeSteps time_steps;                                // t_n of the steps
+   const int restart_step = 0;                                // the saved step started from, 0 for none
 };
 
 #endif
