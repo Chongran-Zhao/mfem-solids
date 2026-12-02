@@ -7,11 +7,22 @@
 // Step 1: read the mesh section of config.yaml.
 // Step 2: read the nodes, parts, solids and shells of the keyword file.
 // Step 3: turn each solid into a hexahedron, wedge, pyramid or tetrahedron
-//         by its repeated nodes, with positive volume.
+//         by its repeated nodes, with positive volume, and untwist the
+//         elements with det J <= 0 at a quadrature point.
 // Step 4: name the faces: the outer faces under the shells of the skull and
 //         of the foramen magnum, those left free, and the inner faces under
 //         the falx and the tentorium.
 // Step 5: name the regions and the surfaces, report the mesh and save it.
+//
+// LS-Dyna integrates the solids of SIMon at their center (ELFORM = 1); MFEM
+// integrates them by Gauss rules, up to 5 x 5 x 5 points for the mass of the
+// elements of order 2. A few hexahedra of Simon.k, twisted, have det J > 0
+// at the center but <= 0 at some Gauss point, where the stiffness, of
+// |grad N|^2 det J ~ 1 / det J, turns large and negative, and the tangent
+// indefinite. Each such element gets one vertex moved toward the mean of
+// the other vertices of its elements, by the least multiple of 1/200 of the
+// way that makes det J > 0 at the points of the rules of order 1 to 9 in all
+// the elements of that vertex; the vertex of the least move is taken.
 //
 // Every solid part keeps its own attribute, 1, 2, ... in the order of the
 // part IDs, named by its title, e.g. "CEREBRUM-R"; the sets without the
@@ -39,6 +50,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -307,6 +319,107 @@ int main(int argc, char *argv[])
       }
    }
 
+   // Untwists the elements with det J <= 0 at a point of the rules of order
+   // 1, 3, ..., 9, by moving one vertex of each; the coordinates of the
+   // keyword file, nodes, take the moves.
+   struct vertex_move
+   {
+      int node;          // node ID of the keyword file
+      int solid;         // solid ID of the twisted element
+      double distance;   // length of the move, in the units of the keyword file
+   };
+   std::vector<vertex_move> moves;
+   int twisted = 0;
+   {
+      mfem::Mesh mesh = build_mesh({});
+      mesh.FinalizeTopology(false);
+      std::vector<int> vertex_nodes(vertex_ids.size());
+      for (const auto &[node, vertex] : vertex_ids)
+         vertex_nodes[vertex] = node;
+      std::vector<std::vector<int>> vertex_elements(vertex_ids.size());
+      for (std::size_t ee = 0; ee < elements.size(); ee++)
+         for (const int vertex : elements[ee].vertices)
+            vertex_elements[vertex].push_back(static_cast<int>(ee));
+
+      // The least det J of an element over the points of the rules.
+      auto least_det = [&](int elem)
+      {
+         double least = std::numeric_limits<double>::max();
+         mfem::ElementTransformation *trans = mesh.GetElementTransformation(elem);
+         for (int order = 1; order <= 9; order += 2)
+         {
+            const mfem::IntegrationRule &rule = mfem::IntRules.Get(mesh.GetElementGeometry(elem), order);
+            for (int qq = 0; qq < rule.GetNPoints(); qq++)
+            {
+               trans->SetIntPoint(&rule.IntPoint(qq));
+               least = std::min(least, trans->Jacobian().Det());
+            }
+         }
+         return least;
+      };
+      auto vertex_ok = [&](int vertex)
+      {
+         for (const int elem : vertex_elements[vertex])
+            if (least_det(elem) <= 0.0)
+               return false;
+         return true;
+      };
+
+      for (std::size_t ee = 0; ee < elements.size(); ee++)
+      {
+         if (least_det(static_cast<int>(ee)) > 0.0)
+            continue;
+         twisted++;
+         int best_vertex = -1;
+         double best_distance = std::numeric_limits<double>::max();
+         std::array<double, 3> best_coord{};
+         for (const int vertex : elements[ee].vertices)
+         {
+            std::set<int> neighbors;
+            for (const int elem : vertex_elements[vertex])
+               neighbors.insert(elements[elem].vertices.begin(), elements[elem].vertices.end());
+            neighbors.erase(vertex);
+            std::array<double, 3> start, target{};
+            for (int axis = 0; axis < 3; axis++)
+               start[axis] = mesh.GetVertex(vertex)[axis];
+            for (const int neighbor : neighbors)
+               for (int axis = 0; axis < 3; axis++)
+                  target[axis] += mesh.GetVertex(neighbor)[axis] / neighbors.size();
+            for (int step = 1; step <= 200; step++)
+            {
+               double distance = 0.0;
+               for (int axis = 0; axis < 3; axis++)
+               {
+                  const double shift = step / 200.0 * (target[axis] - start[axis]);
+                  mesh.GetVertex(vertex)[axis] = start[axis] + shift;
+                  distance += shift * shift;
+               }
+               distance = std::sqrt(distance);
+               if (distance >= best_distance)
+                  break;
+               if (vertex_ok(vertex))
+               {
+                  best_vertex = vertex;
+                  best_distance = distance;
+                  for (int axis = 0; axis < 3; axis++)
+                     best_coord[axis] = mesh.GetVertex(vertex)[axis];
+                  break;
+               }
+            }
+            for (int axis = 0; axis < 3; axis++)
+               mesh.GetVertex(vertex)[axis] = start[axis];
+         }
+         MFEM_VERIFY(best_vertex >= 0, "Solid " << solids[ee].id << " has det J <= 0 at a "
+                     "quadrature point and no single vertex move fixes it.");
+         for (int axis = 0; axis < 3; axis++)
+         {
+            mesh.GetVertex(best_vertex)[axis] = best_coord[axis];
+            nodes.at(vertex_nodes[best_vertex])[axis] = best_coord[axis] / length_scale;
+         }
+         moves.push_back({vertex_nodes[best_vertex], solids[ee].id, best_distance / length_scale});
+      }
+   }
+
    // 4. The faces of the elements: an outer face, of one element, takes the
    //    attribute of the shell on it, skull or foramen, else "free"; an inner
    //    face under a shell of the falx and the tentorium is kept as a
@@ -511,7 +624,11 @@ int main(int argc, char *argv[])
              << geometry_count[mfem::Geometry::TETRAHEDRON] << " tetrahedra\n"
              << std::setw(24) << "turned over" << flipped << ", left inverted "
              << wrong_orientation << '\n'
-             << std::setw(24) << "boundary elements" << mesh.GetNBE() << ": skull "
+             << std::setw(24) << "untwisted" << twisted << '\n';
+   for (const vertex_move &move : moves)
+      mfem::out << std::setw(24) << "" << "solid " << move.solid << ": node " << move.node
+                << " moved by " << move.distance << " (keyword units)\n";
+   mfem::out << std::setw(24) << "boundary elements" << mesh.GetNBE() << ": skull "
              << bdr_count[skull_bdr] << ", foramen " << bdr_count[foramen_bdr]
              << ", falx_tentorium " << bdr_count[falx_bdr] << ", free "
              << bdr_count[free_bdr] << '\n';
