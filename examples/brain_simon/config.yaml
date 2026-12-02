@@ -1,0 +1,107 @@
+# Input of driver_TaylorHood_dynamic of brain_simon, which reads it by
+# default, and of read_kfile, given as its first argument; CMake copies it
+# into brain_simon/build/. The mesh and the solver are in SI units, meters,
+# seconds; the keyword file and the load curves are in mm.
+
+mesh:
+  # The SIMon model of NHTSA, the LS-Dyna keyword file Simon.k (units ton,
+  # mm, s), from
+  # https://static.nhtsa.gov/nhtsa/downloads/NRD/Research/SIMON-Model/Simon.k
+  kfile: /Users/chongran/MFEM/benchmarks/Giudice2018/simon/Simon.k
+
+  # Factor from the lengths of the keyword file to those of the mesh, mm to m.
+  length_scale: 1.0e-3
+
+  # Name of the mesh file written by read_kfile.
+  output: simon.mesh
+
+# The motion of the rigid skull, read by LoadData::read_motion: the load
+# curves of *DEFINE_CURVE in motion_file, of the velocity of the center of
+# mass of the skull along the global x, y, z (translation_curves) and of
+# its angular velocity about them (rotation_curves), the IDs of
+# *BOUNDARY_PRESCRIBED_MOTION_RIGID in Simon.k. The velocities are in the
+# lengths of the keyword file, mm, times mesh.length_scale; center is the
+# center of mass of the skull, in mm, as read_kfile reports it.
+# The football impact of Fig. 1 of Giudice et al. (2019), 0 to 0.06 s,
+# digitized by scripts/digitize_fig1.py; the sample of NHTSA,
+# .../simon/loadcurv_thor9042P.txt, another impact, uses the same curve IDs.
+loading:
+  motion_file: /Users/chongran/MFEM/benchmarks/Giudice2018/fig1/fig1_curves.k
+  translation_curves: [3, 4, 5]
+  rotation_curves: [6, 7, 8]
+  center: [-7.6084146, 0.0, 31.905163]
+  # Substeps of each interval of the curves in the integration of the
+  # rotation.
+  substeps: 10
+
+space:
+  # Order of the continuous shape functions of the displacement, at least 2;
+  # the pressure is one order lower (Taylor-Hood). The mesh, of hexahedra,
+  # wedges, pyramids and tetrahedra, stays straight.
+  elem_order: 2
+
+  # Quadrature order of the elements, 2 x elem_order + 1: the 3 x 3 x 3
+  # Gauss rule on the hexahedra; 0 keeps the default rule of
+  # LocalAssemblyTools.
+  quad_order: 5
+
+# Time integration method, read into TimeMethod_GenAlpha_2nd_Order.
+time_method:
+  # Spectral radius at infinite frequency of generalized-alpha, in [0, 1].
+  rho_inf: 0.5
+
+# Time steps, read into TimeSolver; the 60 ms of Fig. 1.
+time:
+  dt: 1.0e-4
+  final_time: 0.06
+
+# Displacement boundary conditions: the skull, and the foramen magnum as a
+# rigid closure of it, follow the motion of LoadData::disp_loading. The faces
+# "free", outer faces of the CSF under no shell in SIMon, stay free, and
+# "falx_tentorium" is inside the body.
+Dirichlet:
+  fixed_bc: []
+  disp_bc:
+    - { face: skull, dir: x }
+    - { face: skull, dir: y }
+    - { face: skull, dir: z }
+    - { face: foramen, dir: x }
+    - { face: foramen, dir: y }
+    - { face: foramen, dir: z }
+
+# No traction.
+Neumann:
+  faces: []
+
+# Newton's method settings; the linear solver is GMRES, with the block
+# preconditioner of include/NonlinearSolver_TaylorHood_Dynamic.hpp.
+solver:
+  # The traction-free faces, which set the level of the pressure; p = 0 on
+  # them in the pressure Laplacian of the preconditioner.
+  free_faces: [free]
+  # Solver of the tangents: gmres, with the preconditioner of
+  # include/NonlinearSolver_TaylorHood_Dynamic.hpp, or mumps, a direct solver.
+  linear_solver: gmres
+  newton_rel_tol: 1.0e-5
+  newton_abs_tol: 1.0e-8
+  newton_max_iter: 20
+
+# Output folders, in the directory the programs run in; the fields are saved
+# every gf_interval-th time step, and at the last.
+output:
+  vtu: results_TaylorHood_dynamic_vtu
+  # vtu_writer writes every vtu_interval-th saved step, and the last, and
+  # cuts each element into vtu_refine^3 cells; the files grow as
+  # (vtu_refine + 1)^3.
+  vtu_interval: 10
+  vtu_refine: 1
+  gf: results_TaylorHood_dynamic_gf
+  # post_metrics: the folder of the metrics of Giudice et al. (2019), the
+  # number of vertices of the even subset of the peak displacement, as the
+  # 204 nodes of the paper, and the interval of the sampled steps of the
+  # peak strain, as the d3plot of SIMon every 1 ms.
+  metrics: results_TaylorHood_dynamic_metrics
+  metrics_nodes: 204
+  metrics_sample_interval: 1.0e-3
+  # Every step, for the peaks of post_metrics; vtu_interval thins the VTU.
+  gf_interval: 1
