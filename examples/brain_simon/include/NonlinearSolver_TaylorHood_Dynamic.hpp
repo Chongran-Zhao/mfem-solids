@@ -15,8 +15,8 @@
 //    level, and must exist.
 // 2. The linear systems are solved iteratively. The tangent
 //       K = [A  B^T; B  0],   A = c M + alpha_f K_uu,   B = alpha_f K_pu,
-//    with c = alpha_m / (beta dt^2), is solved by GMRES, preconditioned by
-//    its block lower triangle,
+//    with c = alpha_m / (beta dt^2), is solved by FGMRES, preconditioned on
+//    the right by its block lower triangle,
 //       y_u = A^-1 x_u,   y_p = -S^-1 (x_p - B y_u),   S = B A^-1 B^T,
 //    with BoomerAMG for A and, for S, the approximation of Cahouet and
 //    Chabard of the unsteady Stokes problem,
@@ -401,7 +401,7 @@ private:
    mfem::HypreBoomerAMG amg_p;                                   // pres_inertia^-1
    SchurInverse schur_inverse;                                   // -S^-1
    mutable mfem::BlockLowerTriangularPreconditioner preconditioner;
-   mfem::GMRESSolver linear_solver;                              // solver of the tangent
+   mfem::FGMRESSolver linear_solver;                             // solver of the tangent
    SystemTools::BlockNewtonMonitor newton_monitor;               // prints the residual norms of u and p
    mutable std::unique_ptr<mfem::HypreParMatrix> tangent;        // tangent of Newton's method
 

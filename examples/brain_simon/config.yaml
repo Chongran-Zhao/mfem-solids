@@ -73,13 +73,13 @@ Dirichlet:
 Neumann:
   faces: []
 
-# Newton's method settings; the linear solver is GMRES, with the block
+# Newton's method settings; the linear solver is FGMRES, with the block
 # preconditioner of include/NonlinearSolver_TaylorHood_Dynamic.hpp.
 solver:
   # The traction-free faces, which set the level of the pressure; p = 0 on
   # them in the pressure Laplacian of the preconditioner.
   free_faces: [free]
-  # Solver of the tangents: gmres, with the preconditioner of
+  # Solver of the tangents: gmres, FGMRES with the preconditioner of
   # include/NonlinearSolver_TaylorHood_Dynamic.hpp, or mumps, a direct solver.
   linear_solver: gmres
   newton_rel_tol: 1.0e-5

@@ -35,10 +35,11 @@ protected:
    {
    }
 
-   // GMRES, or CG for a symmetric positive definite tangent, to 1e-8, below
-   // the Newton tolerances, so that Newton keeps its convergence, up to 200
-   // iterations, GMRES without restart, preconditioned by preconditioner,
-   // which must outlive it.
+   // GMRES, FGMRES, or CG for a symmetric positive definite tangent, to
+   // 1e-8, below the Newton tolerances, so that Newton keeps its
+   // convergence, up to 200 iterations, GMRES and FGMRES without restart,
+   // preconditioned by preconditioner, which must outlive it. GMRES tests
+   // the preconditioned residual, FGMRES the residual itself.
    static void set_linear_solver(mfem::IterativeSolver &linear_solver, mfem::Solver &preconditioner)
    {
       linear_solver.SetRelTol(1.0e-8);
@@ -46,6 +47,8 @@ protected:
       linear_solver.SetMaxIter(200);
       if (auto *gmres = dynamic_cast<mfem::GMRESSolver *>(&linear_solver))
          gmres->SetKDim(200);
+      if (auto *fgmres = dynamic_cast<mfem::FGMRESSolver *>(&linear_solver))
+         fgmres->SetKDim(200);
       linear_solver.SetPrintLevel(mfem::IterativeSolver::PrintLevel().Warnings().Errors());
       linear_solver.SetPreconditioner(preconditioner);
    }
@@ -70,9 +73,9 @@ protected:
    // Newton's method on this operator, with monitor for the residual norms;
    // the tolerances, the maximum of iterations and the solver of the
    // tangents come from the solver section of config.yaml: linear_solver
-   // gmres, the default, or cg, for iterative_solver, a GMRESSolver or a
-   // CGSolver as named, set by set_linear_solver with the preconditioner of
-   // the case, or mumps, for MUMPS. It starts from the vector it is given.
+   // gmres, the default, or cg, for iterative_solver, a GMRESSolver or an
+   // FGMRESSolver for gmres, a CGSolver for cg, set by set_linear_solver
+   // with the preconditioner of the case, or mumps, for MUMPS. It starts from the vector it is given.
    // iterative_solver and monitor must outlive the Newton iterations;
    // newton_solver only points to them.
    void set_newton_solver(const YAML::Node &solver, mfem::IterativeSolver &iterative_solver,
@@ -80,7 +83,8 @@ protected:
    {
       const std::string name = get_linear_solver_name(solver);
       MFEM_VERIFY(name == "mumps"
-                  || (name == "gmres" && dynamic_cast<mfem::GMRESSolver *>(&iterative_solver))
+                  || (name == "gmres" && (dynamic_cast<mfem::GMRESSolver *>(&iterative_solver)
+                                          || dynamic_cast<mfem::FGMRESSolver *>(&iterative_solver)))
                   || (name == "cg" && dynamic_cast<mfem::CGSolver *>(&iterative_solver)),
                   "solver.linear_solver must be gmres, cg (where the case offers it) or mumps,"
                   " not " << name << ".");
