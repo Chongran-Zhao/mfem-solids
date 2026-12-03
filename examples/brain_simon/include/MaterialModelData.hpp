@@ -16,9 +16,9 @@
 // The shear modulus mu of the brain is the instantaneous G0 of MAT_061,
 // G(t) = G_inf + (G0 - G_inf) exp(-beta t) at t = 0; that of the CSF its
 // G_inf, which G(t) reaches by tau = 0.01 s, early in the 60 ms of the load;
-// the ventricles, of no shear modulus in SIMon, take mu = 10 Pa, small next
-// to the brain, which keeps the tangent nonsingular. The bulk moduli are
-// left out: J = 1.
+// the ventricles, of no shear modulus in SIMon, take mu = 1 kPa, softer than
+// the brain; at 10 Pa the residual became NaN at t = 17.1 ms. The
+// bulk moduli are left out: J = 1.
 //
 // Author: Chongran Zhao
 // Date: Nov. 25, 2026
@@ -54,7 +54,7 @@ inline constexpr double brain_mu = 1660.0;
 inline constexpr double brain_density = 1040.0;
 inline constexpr double csf_mu = 2.0e4;
 inline constexpr double csf_density = 1050.0;
-inline constexpr double ventricle_mu = 10.0;
+inline constexpr double ventricle_mu = 1000.0;
 inline constexpr double ventricle_density = 1000.0;
 inline constexpr double incompressible = std::numeric_limits<double>::infinity();
 
