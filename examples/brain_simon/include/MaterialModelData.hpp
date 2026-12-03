@@ -13,10 +13,12 @@
 //                                       rho_0 = 1050 kg/m^3;
 //    ventricles                         elastic fluid, K = 2100 MPa,
 //                                       rho_0 = 1000 kg/m^3.
-// The shear modulus mu is the instantaneous G0 of MAT_061,
-// G(t) = G_inf + (G0 - G_inf) exp(-beta t) at t = 0; the ventricles, of no
-// shear modulus in SIMon, take that of the Abaqus model of Giudice et al.,
-// E = 0.03 MPa at nu = 0.5, mu = E / 3. The bulk moduli are left out: J = 1.
+// The shear modulus mu of the brain is the instantaneous G0 of MAT_061,
+// G(t) = G_inf + (G0 - G_inf) exp(-beta t) at t = 0; that of the CSF its
+// G_inf, which G(t) reaches by tau = 0.01 s, early in the 60 ms of the load;
+// the ventricles, of no shear modulus in SIMon, take mu = 10 Pa, small next
+// to the brain, which keeps the tangent nonsingular. The bulk moduli are
+// left out: J = 1.
 //
 // Author: Chongran Zhao
 // Date: Nov. 25, 2026
@@ -50,9 +52,9 @@ struct region_material
 // Shear moduli and densities of the tissues.
 inline constexpr double brain_mu = 1660.0;
 inline constexpr double brain_density = 1040.0;
-inline constexpr double csf_mu = 1.0e5;
+inline constexpr double csf_mu = 2.0e4;
 inline constexpr double csf_density = 1050.0;
-inline constexpr double ventricle_mu = 0.03e6 / 3.0;
+inline constexpr double ventricle_mu = 10.0;
 inline constexpr double ventricle_density = 1000.0;
 inline constexpr double incompressible = std::numeric_limits<double>::infinity();
 
