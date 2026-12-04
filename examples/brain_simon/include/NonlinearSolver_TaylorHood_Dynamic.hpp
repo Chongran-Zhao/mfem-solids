@@ -41,6 +41,11 @@
 //    of S^-1.
 // 3. Newton's method starts from u_pred, with the prescribed values on the
 //    constrained dofs.
+// 4. The falx and the tentorium are a membrane on the inner faces
+//    "falx_tentorium", MembraneIntegrator with the data of
+//    MaterialModelData: its force f_m and tangent K_m join those of the
+//    solids in the displacement block, at u_alpha, and its mass, rho
+//    thickness on the faces, joins M.
 //
 // Solves one time step of the mixed displacement-pressure dynamics,
 //    M a + F_int(u,p) = F_ext(t),   J(u) = 1 weakly,
@@ -76,6 +81,7 @@
 #include "GlobalAssembly_Mixed.hpp"
 #include "LoadData.hpp"
 #include "MaterialModelData.hpp"
+#include "MembraneIntegrator.hpp"
 #include "NeumannBoundary.hpp"
 #include "NonlinearSolver.hpp"
 #include "SystemTools.hpp"
@@ -98,13 +104,22 @@ public:
         global_assembly(std::move(input_global_assembly)),
         space_u(&space_u),
         time_method(std::move(input_time_method)),
-        mass(assemble_mass(space_u)),
+        falx_marker(get_falx_marker(*space_u.GetParMesh())),
+        mass(assemble_mass(space_u, falx_marker)),
+        membrane_form(&space_u),
         schur_inverse(*this, space_p.GetTrueVSize()),
         preconditioner(global_assembly->get_offsets()),
         linear_solver(global_assembly->get_comm()),
         newton_monitor(global_assembly->get_offsets(), global_assembly->get_comm()),
         sol_n(global_assembly->get_offsets())
    {
+      // The membrane of the falx and the tentorium, by the Gauss rule of
+      // order 2 elem_order + 1 on its faces.
+      membrane_form.AddBoundaryIntegrator(
+         new MembraneIntegrator(falx_youngs, falx_poisson, falx_thickness,
+                                2 * space_u.GetMaxElementOrder() + 1),
+         falx_marker);
+
       // The pressure dofs of the traction-free faces, on this rank, and
       // their number on all ranks.
       const mfem::ParMesh &mesh = *space_u.GetParMesh();
@@ -200,6 +215,7 @@ public:
       pres.GetTrueDofs(sol.GetBlock(1));
       mfem::BlockVector residual(global_assembly->get_offsets());
       global_assembly->assemble_residual(sol, residual);
+      add_membrane_force(sol.GetBlock(0), residual.GetBlock(0));
       mfem::Vector rhs(residual.GetBlock(0));
       rhs.Neg();
       global_assembly->set_essential_bdr(rhs);
@@ -405,8 +421,11 @@ private:
    }
 
    // Consistent mass M_ab = int rho_0 N_a N_b dV of the displacement, without
-   // constraints, with the density of the region of each element.
-   static std::unique_ptr<mfem::HypreParMatrix> assemble_mass(mfem::ParFiniteElementSpace &space_u)
+   // constraints, with the density of the region of each element, plus
+   // int rho thickness N_a N_b dA of the membrane on the faces of
+   // falx_marker.
+   static std::unique_ptr<mfem::HypreParMatrix> assemble_mass(mfem::ParFiniteElementSpace &space_u,
+                                                              mfem::Array<int> &falx_marker)
    {
       mfem::Vector densities(static_cast<int>(region_materials.size()));
       for (int aa = 0; aa < densities.Size(); aa++)
@@ -414,9 +433,29 @@ private:
       mfem::PWConstCoefficient rho(densities);
       mfem::ParBilinearForm mass_form(&space_u);
       mass_form.AddDomainIntegrator(new mfem::VectorMassIntegrator(rho));
+      mfem::ConstantCoefficient rho_membrane(falx_density * falx_thickness);
+      mass_form.AddBoundaryIntegrator(new mfem::VectorMassIntegrator(rho_membrane), falx_marker);
       mass_form.Assemble();
       mass_form.Finalize();
       return std::unique_ptr<mfem::HypreParMatrix>(mass_form.ParallelAssemble());
+   }
+
+   // The marker of the boundary attributes of the faces "falx_tentorium",
+   // the membrane of the falx and the tentorium.
+   static mfem::Array<int> get_falx_marker(const mfem::ParMesh &mesh)
+   {
+      MFEM_VERIFY(mesh.bdr_attribute_sets.AttributeSetExists("falx_tentorium"),
+                  "The mesh has no face \"falx_tentorium\".");
+      return mesh.bdr_attribute_sets.GetAttributeSetMarker("falx_tentorium");
+   }
+
+   // Adds f_m(disp), the internal force of the membrane at the displacement
+   // disp, to force, both on the displacement dofs this rank owns.
+   void add_membrane_force(const mfem::Vector &disp, mfem::Vector &force) const
+   {
+      membrane_force.SetSize(disp.Size());
+      membrane_form.Mult(disp, membrane_force);
+      force += membrane_force;
    }
 
    // -S^-1 ~ -schur_scale (M_p[alpha_f / mu]^-1 + (L_p[1 / rho_0] alpha_f^2 / c)^-1),
@@ -499,8 +538,8 @@ private:
       }
    }
 
-   // R_dyn(u_{n+1},p_{n+1}) = R(u_alpha,p_alpha,t_alpha) + [M a_alpha; 0] at
-   // every dof this rank owns, with
+   // R_dyn(u_{n+1},p_{n+1}) = R(u_alpha,p_alpha,t_alpha) + [M a_alpha + f_m(u_alpha); 0] at
+   // every dof this rank owns, f_m the force of the membrane, with
    //    [u_alpha; p_alpha] = (1 - alpha_f) [u_n; p_n] + alpha_f [u_{n+1}; p_{n+1}],
    //    a_alpha = (1 - alpha_m) a_n + alpha_m (u_{n+1} - u_pred) / (beta dt^2).
    void assemble_residual(const mfem::Vector &sol, mfem::Vector &residual) const
@@ -514,12 +553,14 @@ private:
       global_assembly->assemble_residual(sol_alpha, residual);
       mfem::BlockVector residual_blocks(residual, global_assembly->get_offsets());
       mass->AddMult(acce_alpha, residual_blocks.GetBlock(0));
+      add_membrane_force(mfem::Vector(sol_alpha.GetData(), mass->Height()), residual_blocks.GetBlock(0));
    }
 
    // K_eff(u_{n+1},p_{n+1}) = dR_dyn/d(u_{n+1},p_{n+1})
-   //    = alpha_m / (beta dt^2) [M 0; 0 0] + alpha_f K(u_alpha,p_alpha)
-   // on the dofs this rank owns, in a new HypreParMatrix, which the caller
-   // owns: the mass is added to the displacement block, and the blocks are
+   //    = alpha_m / (beta dt^2) [M 0; 0 0] + alpha_f (K(u_alpha,p_alpha) + [K_m(u_alpha) 0; 0 0])
+   // on the dofs this rank owns, K_m the tangent of the membrane, in a new
+   // HypreParMatrix, which the caller owns: the mass and the membrane are
+   // added to the displacement block, and the blocks are
    // joined with alpha_f on the other three. Keeps A = tangent_uu and
    // B = tangent_pu for the preconditioner.
    std::unique_ptr<mfem::HypreParMatrix> assemble_tangent(const mfem::Vector &sol) const
@@ -530,6 +571,10 @@ private:
       mfem::Array2D<const mfem::HypreParMatrix *> blocks =
          global_assembly->assemble_tangent_blocks(sol_alpha);
       tangent_uu.reset(mfem::Add(time_method->get_acce_alpha_factor(dt), *mass, alpha_f, *blocks(0, 0)));
+      const mfem::Vector disp_alpha(sol_alpha.GetData(), mass->Height());
+      const auto &membrane_tangent =
+         dynamic_cast<const mfem::HypreParMatrix &>(membrane_form.GetGradient(disp_alpha));
+      tangent_uu.reset(mfem::Add(1.0, *tangent_uu, alpha_f, membrane_tangent));
       tangent_pu = std::make_unique<mfem::HypreParMatrix>(*blocks(1, 0));
       *tangent_pu *= alpha_f;
       blocks(0, 0) = tangent_uu.get();
@@ -545,7 +590,10 @@ private:
    const std::unique_ptr<GlobalAssembly_Mixed> global_assembly;  // R, K and M
    mfem::ParFiniteElementSpace *const space_u;                   // of the displacement, not owned
    const std::unique_ptr<TimeMethod_GenAlpha_2nd_Order> time_method; // alpha_m, alpha_f, gamma, beta
+   mfem::Array<int> falx_marker;                                 // the faces of the membrane
    const std::unique_ptr<mfem::HypreParMatrix> mass;             // M of the displacement, assembled once
+   mfem::ParNonlinearForm membrane_form;                         // f_m and K_m of the membrane
+   mutable mfem::Vector membrane_force;                          // f_m, work space
    std::unique_ptr<mfem::HypreParMatrix> pres_viscous;           // M_p[alpha_f / mu]
    std::unique_ptr<mfem::HypreParMatrix> pres_laplace;           // L_p[1 / rho_0], p = 0 on the free faces
    std::unique_ptr<mfem::HypreParMatrix> pres_inertia;           // L_p[1 / rho_0] alpha_f^2 / c

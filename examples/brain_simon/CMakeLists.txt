@@ -30,6 +30,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/mfem-solids.cmake)
 set(case_headers
   include/LoadData.hpp
   include/MaterialModelData.hpp
+  include/MembraneIntegrator.hpp
   include/NonlinearSolver.hpp
   include/NonlinearSolver_TaylorHood_Dynamic.hpp
   include/Restart.hpp

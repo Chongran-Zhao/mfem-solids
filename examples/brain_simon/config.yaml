@@ -61,7 +61,8 @@ time:
 # Displacement boundary conditions: the skull, and the foramen magnum as a
 # rigid closure of it, follow the motion of LoadData::disp_loading. The faces
 # "free", outer faces of the CSF under no shell in SIMon, stay free, and
-# "falx_tentorium" is inside the body.
+# "falx_tentorium", inside the body, carries the membrane of the falx and the
+# tentorium (MembraneIntegrator).
 Dirichlet:
   fixed_bc: []
   disp_bc:

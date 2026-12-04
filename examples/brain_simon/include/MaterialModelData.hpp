@@ -19,6 +19,10 @@
 // the ventricles, of no shear modulus in SIMon, take mu = 1 kPa, softer than
 // the brain; at 10 Pa the residual became NaN at t = 17.1 ms. The
 // bulk moduli are left out: J = 1.
+// The falx and the tentorium, a membrane on the inner faces
+// "falx_tentorium" (MembraneIntegrator), part FALX-TENT of Simon.k:
+// *MAT_ELASTIC E = 31.5 MPa, nu = 0.45, rho = 1.13e-9 ton/mm^3 = 1130
+// kg/m^3; *SECTION_SHELL ELFORM = 5, thickness T1 = 1.27 mm.
 //
 // Author: Chongran Zhao
 // Date: Nov. 25, 2026
@@ -56,6 +60,10 @@ inline constexpr double csf_mu = 2.0e4;
 inline constexpr double csf_density = 1050.0;
 inline constexpr double ventricle_mu = 1000.0;
 inline constexpr double ventricle_density = 1000.0;
+inline constexpr double falx_youngs = 31.5e6;
+inline constexpr double falx_poisson = 0.45;
+inline constexpr double falx_thickness = 1.27e-3;
+inline constexpr double falx_density = 1130.0;
 inline constexpr double incompressible = std::numeric_limits<double>::infinity();
 
 // The parts, element attribute 1 to 10.
